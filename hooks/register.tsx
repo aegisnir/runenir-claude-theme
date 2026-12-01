@@ -8,6 +8,7 @@ import type { PresetName } from './presets.js'
 // option, draws the corner glow, and adds the /runenir command to switch.
 
 const STORE_KEY = 'preset' // $.store keeps the choice across sessions
+const SHOW_GLOW = false // the corner glow; off while its banding is unsolved (see apply)
 
 // Runenir's corner glow (--runenir-page-glow): a soft light in the top-left
 // corner over the ground colour.  The app's own gradient option can only
@@ -77,10 +78,13 @@ async function apply($: Parameters<Hook<'session.start'>>[0], name: PresetName) 
   // Panels over the glow (the strip behind the message box) are painted solid
   // in the ground colour, so they match the page instead of showing as a
   // lighter box.  Solid and unblurred, as Runenir Plain does.
-  const look: ThemeSetArgs = {
-    colors: p.theme,
-    backdrop: { scene: `runenir-${name}`, glass: { blur: 0, tint: p.ground, opacity: 1 } },
-  }
+  // shortcut: the glow is off (SHOW_GLOW) because it still showed vertical
+  // banding in the desktop app after the grain fix; with no backdrop the app
+  // paints its own page in the theme's ground colour.  Turn it back on once
+  // the banding is solved.
+  const look: ThemeSetArgs = SHOW_GLOW
+    ? { colors: p.theme, backdrop: { scene: `runenir-${name}`, glass: { blur: 0, tint: p.ground, opacity: 1 } } }
+    : { colors: p.theme }
   // No status line: at session start the app often isn't attached yet, so the
   // result says "not drawn" even though the theme appears a moment later.
   await $.theme.set(look)
