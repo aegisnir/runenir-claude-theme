@@ -1,6 +1,6 @@
 # Runenir Claude theme
 
-The Runenir look for the Claude desktop and mobile apps: deep, slightly tinted dark surfaces and one accent colour.  Dark mode only.
+The Runenir look for the Claude desktop and mobile apps: deep, slightly tinted dark surfaces that fade a little richer toward the top, and one accent colour.  Dark mode only.
 
 Nine colours, named after gemstones:
 
@@ -38,7 +38,7 @@ A Claude theme sets colours and the background.  It can't change corner radius, 
 ## Files
 
 - `hooks/presets.ts`: the colours.  Change a hue there to make your own option.
-- `hooks/register.tsx`: applies the colour, holds the corner glow (off for now), adds `/runenir`.
+- `hooks/register.tsx`: applies the colour, draws the background fade, adds `/runenir`.
 - `hooks/make-colors.js` and `make-colors.d.ts`: Claude Code's own colour helper, copied unchanged from its plugin-authoring skill.  It builds the app's full palette from a few colours.  It belongs to Anthropic and is not covered by this repository's licence.
 
 ## Licence
