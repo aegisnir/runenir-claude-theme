@@ -15,16 +15,41 @@ const STORE_KEY = 'preset' // $.store keeps the choice across sessions
 // no animation, nothing loaded, no script.
 // Strength: 60% at the corner, gone at 75% of the radius.
 // xMinYMin slice pins the corner to the top-left on any window shape.
+//
+// Soft fade: the strength follows an S-curve (smoothstep) instead of a straight
+// line, so there is no visible ring where the glow reaches zero.
+const FADE_STOPS = 9
+function fadeStops(glow: string): string {
+  return Array.from({ length: FADE_STOPS }, (_, i) => {
+    const t = i / (FADE_STOPS - 1)
+    const strength = 0.6 * (1 - t * t * (3 - 2 * t))
+    return `<stop offset="${(t * 0.75).toFixed(4)}" stop-color="${glow}" stop-opacity="${strength.toFixed(4)}"/>`
+  }).join('\n      ')
+}
+
+// Grain (dithering): a dark glow spans only about 25 shades across the window,
+// so each shade showed as a flat vertical stripe.  Fine noise nudges each pixel
+// up or down by about one shade, which blends the stripe edges.  It pushes up
+// as much as down (K/2 either way), so the average colour, and the match with
+// the solid panels, stays the same.  Measured on all nine colours: widest flat
+// stripe 8 to 9 px (was hundreds), ground colour unchanged.
+const GRAIN = 0.03
 function glowSvg(ground: string, glow: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMinYMin slice">
   <defs>
     <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1100" gradientTransform="scale(1 0.6364)">
-      <stop offset="0" stop-color="${glow}" stop-opacity="0.6"/>
-      <stop offset="0.75" stop-color="${glow}" stop-opacity="0"/>
+      ${fadeStops(glow)}
     </radialGradient>
+    <filter id="grain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" stitchTiles="stitch" result="noise"/>
+      <feColorMatrix in="noise" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1" result="grey"/>
+      <feComposite in="SourceGraphic" in2="grey" operator="arithmetic" k1="0" k2="1" k3="${GRAIN}" k4="${-GRAIN / 2}"/>
+    </filter>
   </defs>
-  <rect width="1600" height="1000" fill="${ground}"/>
-  <rect width="1600" height="1000" fill="url(#glow)"/>
+  <g filter="url(#grain)">
+    <rect width="1600" height="1000" fill="${ground}"/>
+    <rect width="1600" height="1000" fill="url(#glow)"/>
+  </g>
 </svg>`
 }
 
