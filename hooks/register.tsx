@@ -8,6 +8,7 @@ import type { PresetName } from './presets.js'
 // option, draws the background, and adds the /runenir command to switch.
 
 const STORE_KEY = 'preset' // $.store keeps the choice across sessions
+const OFF_KEY = 'off' //       true after /runenir off, until a colour is picked
 
 // Which background Runenir draws behind the app:
 //   'fade': the gem's ground colour, a little richer at the top and fading to
@@ -56,22 +57,50 @@ const grainFilter = (k: number) => `<filter id="grain" x="0" y="0" width="100%" 
 const PANEL_COVER = 0
 const SEEN = 1 - PANEL_COVER // the share of the background that shows through
 const FADE_TOP = 0.25 / SEEN // the glow colour's strength at the top, before cover
-function fadeSvg(ground: string, glow: string): string {
+//
+// Light and dark: the app tells the scene which mode it shows through
+// prefers-color-scheme (checked live 2026-12-02: it switches with no redraw).
+// The plain markup is the dark fade; light mode swaps the ground and shows
+// a second fade instead.  A surface that ignored the media query would draw
+// the dark fade under light-mode text, so check each surface (the phone is
+// untested).
+//
+// In light mode the desktop app lays its own light grey over the chat and
+// lets only about a fifth of the background through (measured from
+// screenshots 2026-12-02; dark mode lets it all through).  So the light fade
+// starts strong: at full strength it read like dark mode's fade, which was
+// a bit much (checked live 2026-12-02), so it starts at 75%.  If the app ever
+// drops that cover, lower this.
+const LIGHT_FADE_TOP = 0.75
+function fadeSvg(ground: string, glow: string, lightGround: string, lightGlow: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="none">
+  <style>
+    .g { fill: ${ground} }
+    .fl { opacity: 0 }
+    @media (prefers-color-scheme: light) {
+      .g { fill: ${lightGround} }
+      .fd { opacity: 0 }
+      .fl { opacity: 1 }
+    }
+  </style>
   <defs>
     <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
       ${easedStops(glow, Math.min(1, FADE_TOP), 0.55)}
     </linearGradient>
+    <linearGradient id="fadeLight" x1="0" y1="0" x2="0" y2="1">
+      ${easedStops(lightGlow, LIGHT_FADE_TOP, 0.55)}
+    </linearGradient>
     ${grainFilter(GRAIN / SEEN)}
   </defs>
   <g filter="url(#grain)">
-    <rect width="1600" height="1000" fill="${ground}"/>
-    <rect width="1600" height="1000" fill="url(#fade)"/>
+    <rect class="g" width="1600" height="1000" fill="${ground}"/>
+    <rect class="fd" width="1600" height="1000" fill="url(#fade)"/>
+    <rect class="fl" width="1600" height="1000" fill="url(#fadeLight)" opacity="0"/>
   </g>
 </svg>`
 }
 
-// Runenir's corner glow (--runenir-page-glow): a soft light in the top-left
+// Runenir's corner glow (dark only: parked, see BACKDROP) (--runenir-page-glow): a soft light in the top-left
 // corner over the ground colour.  The app's own gradient option can only
 // centre a radial gradient, so the glow is a still SVG "scene" instead:
 // no animation, nothing loaded, no script.
@@ -147,7 +176,7 @@ export const register: Register = on => {
     const { Svg } = $.ui.resolve(e)
 
     if (BACKDROP === 'fade') {
-      return <Svg source={fadeSvg(p.ground, p.glow)} alt={`${p.label} background, richer at the top`} />
+      return <Svg source={fadeSvg(p.ground, p.glow, p.lightGround, p.lightGlow)} alt={`${p.label} background, richer at the top`} />
     }
 
     return <Svg source={glowSvg(p.ground, p.glow)} alt={`Soft ${p.label.toLowerCase()} glow in the top-left corner`} />
@@ -157,33 +186,54 @@ export const register: Register = on => {
     await $.command.register({
       name: 'runenir',
       description: 'Change the Runenir theme colour',
-      argumentHint: PRESET_NAMES.join(' | '),
+      argumentHint: [...PRESET_NAMES, 'off'].join(' | '),
     })
 
-    const saved = toPreset(await $.store.get(STORE_KEY))
-    await apply($, saved ?? DEFAULT_PRESET)
+    // Off (see /runenir off) sets no theme, so the app keeps its own look.
+    if ((await $.store.get(OFF_KEY)) !== true) {
+      const saved = toPreset(await $.store.get(STORE_KEY))
+      await apply($, saved ?? DEFAULT_PRESET)
+    }
 
     return next(e)
   })
 
   // /runenir           -> lists the options, marks the current one
-  // /runenir ruby      -> switches to Ruby and remembers it
+  // /runenir ruby      -> switches to Ruby and remembers it (turns Runenir on)
+  // /runenir off       -> back to the app's own look, until a colour is picked
   on('command.run', { command: 'runenir' }, async ($, e) => {
     const typed = e.args.trim()
     const wanted = toPreset(typed)
     const current = toPreset(await $.store.get(STORE_KEY)) ?? DEFAULT_PRESET
+    const isOff = (await $.store.get(OFF_KEY)) === true
 
     if (typed === '') {
-      const list = PRESET_NAMES.map(n => `${n === current ? '●' : '○'} ${PRESETS[n].label}`).join('\n')
+      const list = PRESET_NAMES.map(n => `${!isOff && n === current ? '●' : '○'} ${PRESETS[n].label}`).join('\n')
 
-      return { text: `Runenir colour\n${list}\n\n/runenir <name> to change` }
+      return { text: `Runenir colour${isOff ? ' (off)' : ''}\n${list}\n\n/runenir <name> to change, /runenir off for the app's own look` }
+    }
+
+    // $.theme.clear() drops the colours the app saved for this theme too, in
+    // Light and in Dark (checked live 2026-12-02), so nothing is left behind.
+    // The colour stays remembered for the next /runenir <name>.
+    if (typed.toLowerCase() === 'off') {
+      // Already off: say so and clear nothing.  $.theme.clear() clears any
+      // mod's theme, so a second "off" would remove another mod's look.
+      if (isOff) {
+        return { text: 'Runenir is already off.  /runenir <name> turns it back on.' }
+      }
+      await $.store.set(OFF_KEY, true)
+      await $.theme.clear()
+
+      return { text: 'Runenir off.  /runenir <name> turns it back on.' }
     }
 
     if (wanted === undefined) {
-      return { text: `No colour "${typed}".  Options: ${PRESET_NAMES.map(n => PRESETS[n].label).join(', ')}` }
+      return { text: `No colour "${typed}".  Options: ${PRESET_NAMES.map(n => PRESETS[n].label).join(', ')}, or off` }
     }
 
     await $.store.set(STORE_KEY, wanted)
+    await $.store.set(OFF_KEY, false)
     await apply($, wanted)
 
     return { text: `Runenir colour: ${PRESETS[wanted].label}` }

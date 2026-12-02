@@ -76,6 +76,28 @@ const BASE = {
   'text-secondary': '#c0bdcc', // --runenir-text-2
   'text-muted': '#9491a0', //     --runenir-text-3
 } as const
+// Light mode.  Runenir's library has no light values yet, so these were
+// picked for this theme (2026-12-02) at Catppuccin Latte's lightness steps:
+// OKLCH lightness 0.905 for the page and sidebar, 0.935 for cards and side
+// panes, 0.965 for panels and menus, with Runenir's violet tint and no pure
+// white.  The app wants surface-0 darkest and surface-2 = surface-3 in
+// light mode.  Text keeps APCA Lc 84 or more on the darkest surface, muted
+// text Lc 66.9 or more.  The other options turn these exactly as they turn BASE.
+const LIGHT_BASE = {
+  'surface-0': '#e0deea',
+  'surface-1': '#e9e8f2',
+  'surface-2': '#f3f2f9',
+  'surface-3': '#f3f2f9',
+  'text-primary': '#21202d',
+  'text-secondary': '#3e3d48',
+  'text-muted': '#56555f',
+} as const
+// How much more of the gem's colour the light surfaces carry than LIGHT_BASE
+// (OKLCH chroma times this).  At 1 they read nearly white beside the light
+// fade (checked live 2026-12-02); 2 brings them to about dark mode's tint
+// (chroma 0.02 to 0.03).  Lightness, and so text contrast, stays the same.
+// Text colours are not scaled.
+const LIGHT_TINT = 2
 const ACCENT = '#a48bff' // --runenir-accent
 const GLOW = '#3b2f68' //   the corner glow, a little stronger than --runenir-page-glow
 
@@ -104,16 +126,29 @@ export function buildPreset(name: PresetName) {
   const p = PRESETS[name]
   const [, , baseHue] = hexToOklch(BASE['surface-0'])
   const hue = p.hue ?? baseHue
-  const anchors = Object.fromEntries(
-    Object.entries(BASE).map(([k, hex]) => [k, name === 'amethyst' ? hex : turn(hex, hue, p.greys)]),
-  ) as Record<keyof typeof BASE, string>
+  // Every grey of one mode, turned to this option's hue (Amethyst as is).
+  const greys = <K extends string>(base: Record<K, string>) =>
+    Object.fromEntries(
+      Object.entries<string>(base).map(([k, hex]) => [k, name === 'amethyst' ? hex : turn(hex, hue, p.greys)]),
+    ) as Record<K, string>
+  const anchors = greys(BASE)
+  // Light surfaces get LIGHT_TINT more colour (Amethyst too); light text as is.
+  const lightAnchors = Object.fromEntries(
+    Object.entries(greys(LIGHT_BASE)).map(([k, hex]) => [k, k.startsWith('surface') ? turn(hex, hue, LIGHT_TINT) : hex]),
+  ) as Record<keyof typeof LIGHT_BASE, string>
   const onyx = name === 'onyx'
   const accent = name === 'amethyst' ? ACCENT : onyx ? '#94a3b8' : turn(ACCENT, hue)
   const glow = name === 'amethyst' ? GLOW : onyx ? '#334155' : turn(GLOW, hue)
+  // Light mode's fade uses the gem's accent itself.  A pale glow (tried
+  // #d9d0ff, 2026-12-02) only darkened the top by OKLCH lightness 0.02, under
+  // half of dark mode's 0.05, and read as no fade at all.  How strong it is
+  // lives in register.tsx (LIGHT_FADE_TOP).
+  const lightGlow = accent
 
+  // Both halves, so the app follows its Light / Dark setting.  (Until
+  // 2026-12-02 this was `only: 'dark'`, which held the app in Dark.)
   const { theme, problems } = makeColors({
     label: `Runenir ${p.label}`,
-    only: 'dark',
     roles: {
       accent,
       danger: '#fe5166', //  --runenir-danger-text
@@ -121,8 +156,20 @@ export function buildPreset(name: PresetName) {
       warning: '#fbbf25', // --runenir-status-warning
       pro: '#60a5fa', //     --runenir-status-info
     },
+    light: { gray: { anchors: lightAnchors } },
     dark: { gray: { anchors } },
   })
 
-  return { label: p.label, theme, problems, ground: anchors['surface-0'], glow }
+  // ground / glow: the background fade in dark mode (the page colour under a
+  // richer top).  lightGround / lightGlow: the same in light mode, on the
+  // lightest grey so the chat column is the lightest part of the window.
+  return {
+    label: p.label,
+    theme,
+    problems,
+    ground: anchors['surface-0'],
+    glow,
+    lightGround: lightAnchors['surface-2'],
+    lightGlow,
+  }
 }
