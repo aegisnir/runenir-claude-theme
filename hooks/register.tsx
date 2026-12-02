@@ -10,6 +10,13 @@ import type { PresetName } from './presets.js'
 const STORE_KEY = 'preset' // $.store keeps the choice across sessions
 const OFF_KEY = 'off' //       true after /runenir off, until a colour is picked
 
+// $.store is shared by every open session, but a theme belongs to one
+// session.  So this session value ($.state, see types/index.d.ts) records
+// whether Runenir set the theme this session shows.  /runenir off checks it,
+// so a session still in Runenir colours can be turned off after another
+// session already turned Runenir off.
+const APPLIED = { plugin: 'runenir-theme', key: 'applied' } as const
+
 // Which background Runenir draws behind the app:
 //   'fade': the gem's ground colour, a little richer at the top and fading to
 //           plain ground about halfway down; chat and sidebar both show it.
@@ -155,6 +162,9 @@ async function apply($: Parameters<Hook<'session.start'>>[0], name: PresetName) 
   // No status line: at session start the app often isn't attached yet, so the
   // result says "not drawn" even though the theme appears a moment later.
   await $.theme.set(look)
+  // Recorded whatever set() answered: at session start it often says "not
+  // drawn" even though the theme appears (see above).
+  await $.state.set(APPLIED, true)
   $.ui.status(undefined)
 }
 
@@ -193,6 +203,13 @@ export const register: Register = on => {
     if ((await $.store.get(OFF_KEY)) !== true) {
       const saved = toPreset(await $.store.get(STORE_KEY))
       await apply($, saved ?? DEFAULT_PRESET)
+    } else {
+      // $.state outlives a reload of this mod, but the theme may not (a mod
+      // that unloads takes its theme with it).  Forget the flag so a later
+      // /runenir off can't clear a theme that isn't Runenir's.
+      // shortcut: if a reload keeps the theme, that session can't be turned
+      // off until it restarts.  Upgrade if the docs say what a reload keeps.
+      await $.state.set(APPLIED, false)
     }
 
     return next(e)
@@ -219,11 +236,17 @@ export const register: Register = on => {
     if (typed.toLowerCase() === 'off') {
       // Already off: say so and clear nothing.  $.theme.clear() clears any
       // mod's theme, so a second "off" would remove another mod's look.
-      if (isOff) {
+      // The store saying off isn't enough: another session may have turned
+      // Runenir off while this one still shows it, so clear if this session
+      // applied a Runenir theme.
+      const { value: applied } = await $.state.get(APPLIED)
+
+      if (isOff && applied !== true) {
         return { text: 'Runenir is already off.  /runenir <name> turns it back on.' }
       }
       await $.store.set(OFF_KEY, true)
       await $.theme.clear()
+      await $.state.set(APPLIED, false)
 
       return { text: 'Runenir off.  /runenir <name> turns it back on.' }
     }

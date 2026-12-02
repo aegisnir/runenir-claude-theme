@@ -41,6 +41,8 @@ A Claude theme sets colours and the background.  It can't change corner radius, 
 - `hooks/presets.ts`: the colours.  Change a hue there to make your own option.
 - `hooks/register.tsx`: applies the colour, draws the background fade, adds `/runenir`.
 - `tests/theme.test.tsx`: run `claude plugin test .` from this folder.
+- `types/index.d.ts`: the session value Runenir keeps (whether it set this session's theme), checked by `claude plugin validate .`.
+- `CHANGELOG.md`: what changed in each version.
 - `hooks/make-colors.js` and `make-colors.d.ts`: Claude Code's own colour helper, copied unchanged from its plugin-authoring skill.  It builds the app's full palette from a few colours.  It belongs to Anthropic and is not covered by this repository's licence.
 
 ## Licence

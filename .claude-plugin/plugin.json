@@ -1,7 +1,7 @@
 {
   "name": "runenir-theme",
   "displayName": "Runenir theme",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Runenir look for the Claude desktop and mobile apps, in nine gemstone colours",
   "author": {
     "name": "Aegisnir"
@@ -9,5 +9,6 @@
   "license": "MIT",
   "homepage": "https://github.com/aegisnir/runenir-claude-theme",
   "repository": "https://github.com/aegisnir/runenir-claude-theme",
-  "icon": "./.claude-plugin/icon.png"
+  "icon": "./.claude-plugin/icon.png",
+  "types": "./types/index.d.ts"
 }

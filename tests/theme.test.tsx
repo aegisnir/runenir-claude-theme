@@ -11,6 +11,16 @@ const fakeStore = (on: any, start: Record<string, unknown> = {}) => {
   on('store.set', (_: unknown, e: any) => { data[e.key] = e.value; return { value: undefined } })
   return data
 }
+// This session's $.state, which the app keeps per session.  A new
+// fakeState stands for another open session.  $.state.get / set arrive as
+// events too; a value never written is undefined at version 0.
+const fakeState = (on: any, start: Record<string, unknown> = {}) => {
+  const data: Record<string, unknown> = { ...start }
+  let version = 0
+  on('state.get', (_: unknown, e: any) => ({ value: { value: data[e.key], version: e.key in data ? version : 0 } }))
+  on('state.set', (_: unknown, e: any) => { data[e.key] = e.value; version += 1; return { value: { isSet: true, version } } })
+  return data
+}
 // Records every theme call the mod makes.
 const fakeTheme = (on: any) => {
   const calls: string[] = []
@@ -48,15 +58,18 @@ test('the background fade carries both modes, dark by default', async ($) => {
 
 test('/runenir off clears the theme and keeps the colour; a new session stays off', async ($, on) => {
   const data = fakeStore(on, { preset: 'ruby' })
+  const state = fakeState(on)
   const calls = fakeTheme(on)
   await start($)
   expect(calls).toEqual(['set runenir-ruby'])
+  expect(state.applied).toBe(true)
 
   const off = await $.command.run({ command: 'runenir', args: 'off' } as any)
   expect(String((off as any)?.text ?? '')).toMatch(/Runenir off/)
   expect(calls).toEqual(['set runenir-ruby', 'clear'])
   expect(data.off).toBe(true)
   expect(data.preset).toBe('ruby')
+  expect(state.applied).toBe(false)
 
   await start($) // next session
   expect(calls).toEqual(['set runenir-ruby', 'clear'])
@@ -64,20 +77,64 @@ test('/runenir off clears the theme and keeps the colour; a new session stays of
 
 test('/runenir <colour> after off turns it back on', async ($, on) => {
   const data = fakeStore(on, { preset: 'ruby', off: true })
+  const state = fakeState(on)
   const calls = fakeTheme(on)
   await start($)
   expect(calls).toEqual([])
   await $.command.run({ command: 'runenir', args: 'sapphire' } as any)
   expect(calls).toEqual(['set runenir-sapphire'])
+  expect(state.applied).toBe(true)
   expect(data.off).toBe(false)
   expect(data.preset).toBe('sapphire')
 })
 
 test('/runenir off twice clears only once (clear() would also remove another mod theme)', async ($, on) => {
-  fakeStore(on, { preset: 'ruby', off: true })
+  fakeStore(on, { preset: 'ruby' })
+  const state = fakeState(on)
   const calls = fakeTheme(on)
   await start($)
+  await $.command.run({ command: 'runenir', args: 'off' } as any)
   const again = await $.command.run({ command: 'runenir', args: 'off' } as any)
   expect(String((again as any)?.text ?? '')).toMatch(/already off/)
+  expect(calls).toEqual(['set runenir-ruby', 'clear'])
+  expect(state.applied).toBe(false)
+})
+
+test('store off, this session never applied Runenir: /runenir off clears nothing', async ($, on) => {
+  fakeStore(on, { preset: 'ruby', off: true })
+  const state = fakeState(on)
+  const calls = fakeTheme(on)
+  await start($) // starts off, so Runenir sets no theme here
+  const off = await $.command.run({ command: 'runenir', args: 'off' } as any)
+  expect(String((off as any)?.text ?? '')).toMatch(/already off/)
   expect(calls).toEqual([])
+  expect(state.applied).not.toBe(true)
+})
+
+test('store off from another session, this session applied Runenir: /runenir off clears it', async ($, on) => {
+  const data = fakeStore(on, { preset: 'amethyst' })
+  const state = fakeState(on)
+  const calls = fakeTheme(on)
+  await start($)
+  expect(calls).toEqual(['set runenir-amethyst'])
+
+  data.off = true // another open session ran /runenir off
+
+  const off = await $.command.run({ command: 'runenir', args: 'off' } as any)
+  expect(String((off as any)?.text ?? '')).toMatch(/Runenir off/)
+  expect(calls).toEqual(['set runenir-amethyst', 'clear'])
+  expect(state.applied).toBe(false)
+})
+
+test('a reload while off forgets the flag, so off clears nothing after it', async ($, on) => {
+  const data = fakeStore(on, { preset: 'ruby' })
+  const state = fakeState(on)
+  const calls = fakeTheme(on)
+  await start($)
+  data.off = true // another session turned it off
+  await start($) // this mod reloads in this session; $.state survives
+  expect(state.applied).toBe(false)
+  const off = await $.command.run({ command: 'runenir', args: 'off' } as any)
+  expect(String((off as any)?.text ?? '')).toMatch(/already off/)
+  expect(calls).toEqual(['set runenir-ruby'])
 })
