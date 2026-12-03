@@ -1,8 +1,9 @@
 // Theme tests: run with `claude plugin test .` from the repository root.
 // Hooks registered here stand in for the app: they record what the theme
 // asks of it (theme.set / theme.clear) and answer the saved choice.
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import { buildPreset, PRESET_NAMES } from '../hooks/presets.js'
+import { nextStep } from '../hooks/register.js'
 
 // A store that lives for one test.  $.store.get / set arrive as events.
 const fakeStore = (on: any, start: Record<string, unknown> = {}) => {
@@ -62,14 +63,14 @@ test('/runenir off clears the theme and keeps the colour; a new session stays of
   const calls = fakeTheme(on)
   await start($)
   expect(calls).toEqual(['set runenir-ruby'])
-  expect(state.applied).toBe(true)
+  expect(state.shown).toBe('ruby')
 
   const off = await $.command.run({ command: 'runenir', args: 'off' } as any)
   expect(String((off as any)?.text ?? '')).toMatch(/Runenir off/)
   expect(calls).toEqual(['set runenir-ruby', 'clear'])
   expect(data.off).toBe(true)
   expect(data.preset).toBe('ruby')
-  expect(state.applied).toBe(false)
+  expect(state.shown).toBe(null)
 
   await start($) // next session
   expect(calls).toEqual(['set runenir-ruby', 'clear'])
@@ -83,12 +84,12 @@ test('/runenir <colour> after off turns it back on', async ($, on) => {
   expect(calls).toEqual([])
   await $.command.run({ command: 'runenir', args: 'sapphire' } as any)
   expect(calls).toEqual(['set runenir-sapphire'])
-  expect(state.applied).toBe(true)
+  expect(state.shown).toBe('sapphire')
   expect(data.off).toBe(false)
   expect(data.preset).toBe('sapphire')
 })
 
-test('/runenir off twice clears only once (clear() would also remove another mod theme)', async ($, on) => {
+test('a second /runenir off says already off and clears nothing', async ($, on) => {
   fakeStore(on, { preset: 'ruby' })
   const state = fakeState(on)
   const calls = fakeTheme(on)
@@ -97,10 +98,10 @@ test('/runenir off twice clears only once (clear() would also remove another mod
   const again = await $.command.run({ command: 'runenir', args: 'off' } as any)
   expect(String((again as any)?.text ?? '')).toMatch(/already off/)
   expect(calls).toEqual(['set runenir-ruby', 'clear'])
-  expect(state.applied).toBe(false)
+  expect(state.shown).toBe(null)
 })
 
-test('store off, this session never applied Runenir: /runenir off clears nothing', async ($, on) => {
+test('store off, this session never showed Runenir: /runenir off clears nothing', async ($, on) => {
   fakeStore(on, { preset: 'ruby', off: true })
   const state = fakeState(on)
   const calls = fakeTheme(on)
@@ -108,10 +109,10 @@ test('store off, this session never applied Runenir: /runenir off clears nothing
   const off = await $.command.run({ command: 'runenir', args: 'off' } as any)
   expect(String((off as any)?.text ?? '')).toMatch(/already off/)
   expect(calls).toEqual([])
-  expect(state.applied).not.toBe(true)
+  expect(state.shown ?? null).toBe(null)
 })
 
-test('store off from another session, this session applied Runenir: /runenir off clears it', async ($, on) => {
+test('store off from another session, this session still shows Runenir: /runenir off clears it', async ($, on) => {
   const data = fakeStore(on, { preset: 'amethyst' })
   const state = fakeState(on)
   const calls = fakeTheme(on)
@@ -123,18 +124,118 @@ test('store off from another session, this session applied Runenir: /runenir off
   const off = await $.command.run({ command: 'runenir', args: 'off' } as any)
   expect(String((off as any)?.text ?? '')).toMatch(/Runenir off/)
   expect(calls).toEqual(['set runenir-amethyst', 'clear'])
-  expect(state.applied).toBe(false)
+  expect(state.shown).toBe(null)
 })
 
-test('a reload while off forgets the flag, so off clears nothing after it', async ($, on) => {
+test('a reload while off clears a session still in Runenir colours at the first check', async ($, on) => {
+  const clock = mock.clock(on)
   const data = fakeStore(on, { preset: 'ruby' })
   const state = fakeState(on)
   const calls = fakeTheme(on)
   await start($)
   data.off = true // another session turned it off
   await start($) // this mod reloads in this session; $.state survives
-  expect(state.applied).toBe(false)
-  const off = await $.command.run({ command: 'runenir', args: 'off' } as any)
-  expect(String((off as any)?.text ?? '')).toMatch(/already off/)
+  expect(calls).toEqual(['set runenir-ruby']) // no clear at session start
+  await clock.advance(2000)
+  expect(calls).toEqual(['set runenir-ruby', 'clear'])
+  expect(state.shown).toBe(null)
+})
+
+test("another session's /runenir off clears this session within a few seconds", async ($, on) => {
+  const clock = mock.clock(on)
+  const data = fakeStore(on, { preset: 'amethyst' })
+  const state = fakeState(on)
+  const calls = fakeTheme(on)
+  await start($)
+  await clock.advance(5000) // store still on: nothing happens
+  expect(calls).toEqual(['set runenir-amethyst'])
+
+  data.off = true // another open session ran /runenir off
+  await clock.advance(2000)
+  expect(calls).toEqual(['set runenir-amethyst', 'clear'])
+  expect(state.shown).toBe(null)
+
+  await clock.advance(10000) // cleared once, not again on every check
+  expect(calls).toEqual(['set runenir-amethyst', 'clear'])
+})
+
+test("an off session with no Runenir theme is left alone while off", async ($, on) => {
+  const clock = mock.clock(on)
+  const data = fakeStore(on, { preset: 'ruby', off: true })
+  fakeState(on)
+  const calls = fakeTheme(on)
+  await start($) // starts off: no Runenir theme here
+  data.off = true
+  await clock.advance(10000)
+  expect(calls).toEqual([])
+})
+
+test("another session's /runenir <colour> repaints this session", async ($, on) => {
+  const clock = mock.clock(on)
+  const data = fakeStore(on, { preset: 'ruby' })
+  const state = fakeState(on)
+  const calls = fakeTheme(on)
+  await start($)
+
+  data.preset = 'sapphire' // another open session ran /runenir sapphire
+  await clock.advance(2000)
+  expect(calls).toEqual(['set runenir-ruby', 'set runenir-sapphire'])
+  expect(state.shown).toBe('sapphire')
+
+  await clock.advance(10000) // painted once, not again on every check
+  expect(calls).toEqual(['set runenir-ruby', 'set runenir-sapphire'])
+})
+
+test("off then a colour in another session turns this session back on", async ($, on) => {
+  const clock = mock.clock(on)
+  const data = fakeStore(on, { preset: 'ruby' })
+  const state = fakeState(on)
+  const calls = fakeTheme(on)
+  await start($)
+
+  data.off = true // another session: /runenir off
+  await clock.advance(2000)
+  expect(calls).toEqual(['set runenir-ruby', 'clear'])
+
+  data.off = false // then /runenir emerald there
+  data.preset = 'emerald'
+  await clock.advance(2000)
+  expect(calls).toEqual(['set runenir-ruby', 'clear', 'set runenir-emerald'])
+  expect(state.shown).toBe('emerald')
+})
+
+test("off then a colour within one check still reaches this session", async ($, on) => {
+  const clock = mock.clock(on)
+  const data = fakeStore(on, { preset: 'ruby' })
+  const calls = fakeTheme(on)
+  fakeState(on)
+  await start($)
+
+  data.off = true // both before this session's next check
+  data.off = false
+  data.preset = 'citrine'
+  await clock.advance(2000)
+  expect(calls).toEqual(['set runenir-ruby', 'set runenir-citrine'])
+})
+
+test("a session started while off turns on when another session picks a colour", async ($, on) => {
+  const clock = mock.clock(on)
+  const data = fakeStore(on, { preset: 'ruby', off: true })
+  const calls = fakeTheme(on)
+  fakeState(on)
+  await start($)
+  expect(calls).toEqual([])
+
+  data.off = false
+  await clock.advance(2000)
   expect(calls).toEqual(['set runenir-ruby'])
+})
+
+test('nextStep: what a session does to match the shared setting', () => {
+  expect(nextStep(null, false, 'ruby')).toBe('ruby')
+  expect(nextStep('ruby', false, 'ruby')).toBe('none')
+  expect(nextStep('ruby', false, 'sapphire')).toBe('sapphire')
+  expect(nextStep('ruby', true, 'ruby')).toBe('clear')
+  expect(nextStep(null, true, 'ruby')).toBe('none')
+  expect(nextStep(null, false, undefined)).not.toBe('none') // default colour
 })

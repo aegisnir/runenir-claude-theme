@@ -29,19 +29,21 @@ In the desktop app: click **+** next to the prompt box, then **Plugins**, **Add 
 | Command | Does |
 | --- | --- |
 | `/runenir` | Lists the colours, with a dot on the current one |
-| `/runenir ruby` | Switches to Ruby and remembers it |
-| `/runenir off` | Back to the app's own look, saved colours included.  `/runenir <name>` turns it back on |
+| `/runenir ruby` | Switches to Ruby in every open session and remembers it |
+| `/runenir off` | Back to the app's own look in every open session, saved colours included.  `/runenir <name>` turns it back on |
 
 ## What it can and can't change
 
 A Claude theme sets colours and the background.  It can't change corner radius, layout, fonts or icons.  Permission prompts always keep the app's own look.  The terminal and editor extensions don't draw themes.
+
+Runenir expects to be the only theme mod.  If another mod sets a theme, `/runenir off` or a colour change in any session replaces it.
 
 ## Files
 
 - `hooks/presets.ts`: the colours.  Change a hue there to make your own option.
 - `hooks/register.tsx`: applies the colour, draws the background fade, adds `/runenir`.
 - `tests/theme.test.tsx`: run `claude plugin test .` from this folder.
-- `types/index.d.ts`: the session value Runenir keeps (whether it set this session's theme), checked by `claude plugin validate .`.
+- `types/index.d.ts`: the session value Runenir keeps (the colour this session shows), checked by `claude plugin validate .`.
 - `CHANGELOG.md`: what changed in each version.
 - `hooks/make-colors.js` and `make-colors.d.ts`: Claude Code's own colour helper, copied unchanged from its plugin-authoring skill.  It builds the app's full palette from a few colours.  It belongs to Anthropic and is not covered by this repository's licence.
 

@@ -12,10 +12,33 @@ const OFF_KEY = 'off' //       true after /runenir off, until a colour is picked
 
 // $.store is shared by every open session, but a theme belongs to one
 // session.  So this session value ($.state, see types/index.d.ts) records
-// whether Runenir set the theme this session shows.  /runenir off checks it,
-// so a session still in Runenir colours can be turned off after another
-// session already turned Runenir off.
-const APPLIED = { plugin: 'runenir-theme', key: 'applied' } as const
+// which Runenir colour this session shows, or null for the app's own look.
+const SHOWN = { plugin: 'runenir-theme', key: 'shown' } as const
+
+// /runenir off and /runenir <colour> in one session reach every open session.
+// The mod API has no "store changed" event, so each session checks the shared
+// setting this often and repaints or clears itself to match (see nextStep).
+// Each check is one read of this session's value and two small store reads.
+// (Checked 2026-12-02: a running session's $.store.get sees another session's
+// write, no restart needed.)
+// Runenir assumes only two looks exist: the app's own and Runenir's.  Other
+// mods' themes are not supported (Ben, 2026-12-02), so clearing a session
+// never has to ask whose theme it shows.
+const WATCH_MS = 2000
+
+// What a session should do to match the shared setting.  Pure, so the tests
+// call it directly.
+//   shown: what this session shows now (a colour, or null for the app's look)
+//   off:   the shared off setting
+//   saved: the shared colour (already checked; undefined means the default)
+// Answers 'none', 'clear', or the colour to paint.
+export function nextStep(shown: PresetName | null, off: boolean, saved: PresetName | undefined): 'none' | 'clear' | PresetName {
+  if (off) {
+    return shown === null ? 'none' : 'clear'
+  }
+  const wanted = saved ?? DEFAULT_PRESET
+  return shown === wanted ? 'none' : wanted
+}
 
 // Which background Runenir draws behind the app:
 //   'fade': the gem's ground colour, a little richer at the top and fading to
@@ -164,8 +187,39 @@ async function apply($: Parameters<Hook<'session.start'>>[0], name: PresetName) 
   await $.theme.set(look)
   // Recorded whatever set() answered: at session start it often says "not
   // drawn" even though the theme appears (see above).
-  await $.state.set(APPLIED, true)
+  await $.state.set(SHOWN, name)
   $.ui.status(undefined)
+}
+
+// Back to the app's own look in this session.  $.theme.clear() also drops
+// the colours the app saved for this theme, in Light and in Dark (checked
+// live 2026-12-02), so nothing is left behind.
+async function clearHere($: Parameters<Hook<'session.start'>>[0]) {
+  await $.theme.clear()
+  await $.state.set(SHOWN, null)
+}
+
+// What this session shows now.  Never written (a new session) or a name this
+// version doesn't know: treated as the app's own look.
+async function shownHere($: Parameters<Hook<'session.start'>>[0]): Promise<PresetName | null> {
+  const { value } = await $.state.get(SHOWN)
+  return toPreset(value) ?? null
+}
+
+// One check: read the shared setting and repaint or clear this session to
+// match.  Clearing every session matters because the app keeps one saved
+// copy of a mod's colours: any session still in Runenir colours saves them
+// again, and a session with no theme then shows that copy.
+async function matchShared($: Parameters<Hook<'session.start'>>[0]) {
+  const off = (await $.store.get(OFF_KEY)) === true
+  const saved = toPreset(await $.store.get(STORE_KEY))
+  const step = nextStep(await shownHere($), off, saved)
+
+  if (step === 'clear') {
+    await clearHere($)
+  } else if (step !== 'none') {
+    await apply($, step)
+  }
 }
 
 export const register: Register = on => {
@@ -199,25 +253,27 @@ export const register: Register = on => {
       argumentHint: [...PRESET_NAMES, 'off'].join(' | '),
     })
 
-    // Off (see /runenir off) sets no theme, so the app keeps its own look.
+    // On: paint the saved colour, even if this session already shows it
+    // ($.state outlives a reload of this mod, but the theme may not: a mod
+    // that unloads takes its theme with it).  Off: set no theme, so the app
+    // keeps its own look.  A session that still shows Runenir after a reload
+    // while off (shown is still a colour) is cleared by the first check below.
     if ((await $.store.get(OFF_KEY)) !== true) {
       const saved = toPreset(await $.store.get(STORE_KEY))
       await apply($, saved ?? DEFAULT_PRESET)
-    } else {
-      // $.state outlives a reload of this mod, but the theme may not (a mod
-      // that unloads takes its theme with it).  Forget the flag so a later
-      // /runenir off can't clear a theme that isn't Runenir's.
-      // shortcut: if a reload keeps the theme, that session can't be turned
-      // off until it restarts.  Upgrade if the docs say what a reload keeps.
-      await $.state.set(APPLIED, false)
     }
+
+    // Another session's /runenir off or /runenir <colour> reaches this one
+    // at the next check.  A reload stops this timer, and session.start
+    // starts a new one.
+    $.clock.every(WATCH_MS, () => matchShared($))
 
     return next(e)
   })
 
   // /runenir           -> lists the options, marks the current one
-  // /runenir ruby      -> switches to Ruby and remembers it (turns Runenir on)
-  // /runenir off       -> back to the app's own look, until a colour is picked
+  // /runenir ruby      -> switches to Ruby in every open session and remembers it
+  // /runenir off       -> back to the app's own look in every open session
   on('command.run', { command: 'runenir' }, async ($, e) => {
     const typed = e.args.trim()
     const wanted = toPreset(typed)
@@ -230,23 +286,17 @@ export const register: Register = on => {
       return { text: `Runenir colour${isOff ? ' (off)' : ''}\n${list}\n\n/runenir <name> to change, /runenir off for the app's own look` }
     }
 
-    // $.theme.clear() drops the colours the app saved for this theme too, in
-    // Light and in Dark (checked live 2026-12-02), so nothing is left behind.
-    // The colour stays remembered for the next /runenir <name>.
+    // The colour stays remembered for the next /runenir <name>.  Other open
+    // sessions clear at their next check.
     if (typed.toLowerCase() === 'off') {
-      // Already off: say so and clear nothing.  $.theme.clear() clears any
-      // mod's theme, so a second "off" would remove another mod's look.
-      // The store saying off isn't enough: another session may have turned
-      // Runenir off while this one still shows it, so clear if this session
-      // applied a Runenir theme.
-      const { value: applied } = await $.state.get(APPLIED)
-
-      if (isOff && applied !== true) {
+      // Already off here and everywhere: say so.  The store saying off isn't
+      // enough: another session may have turned Runenir off while this one
+      // still shows it (within the 2 seconds before its check), so clear.
+      if (isOff && (await shownHere($)) === null) {
         return { text: 'Runenir is already off.  /runenir <name> turns it back on.' }
       }
       await $.store.set(OFF_KEY, true)
-      await $.theme.clear()
-      await $.state.set(APPLIED, false)
+      await clearHere($)
 
       return { text: 'Runenir off.  /runenir <name> turns it back on.' }
     }
