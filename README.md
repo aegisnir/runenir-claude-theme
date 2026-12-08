@@ -32,7 +32,7 @@ In the desktop app: click **+** next to the prompt box, then **Plugins**, **Add 
 | `/runenir ruby` | Switches to Ruby in every open session and remembers it |
 | `/runenir off` | Back to the app's own look in every open session, saved colours included.  `/runenir <name>` turns it back on |
 
-Start typing a word after `/runenir ` and the typeahead lists the colours and `off` that match, each with a short description.
+Start typing a word after `/runenir ` and the typeahead lists the colours and `off` that match, each with a short description.  Terminal only for now: the desktop app doesn't ask plugins for these rows yet.
 
 ## What it can and can't change
 

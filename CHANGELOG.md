@@ -2,6 +2,14 @@
 
 All notable changes to the Runenir theme.  Versions follow `version` in `.claude-plugin/plugin.json`.  To update an installed copy: `claude plugin update runenir-theme` from a shell; the new version loads in the next session.
 
+## 0.4.0 (2026-12-08)
+
+- **`/runenir` suggests colours as you type.**  Start a word after `/runenir ` and the rows under the prompt box list the colours and `off` that match, each with a short description (`ruby  Red`, `off  App's own look`).  Case, spaces and dashes don't count, so `Rose-Q` finds `rosequartz`.
+- **Terminal only for now.**  The desktop app doesn't ask plugins for these rows yet (checked 2026-12-08), so there it still shows only the list after the command name.
+- **Rows start at the first letter,** not right after the space: Claude Code asks only while a word is being typed.
+- **One list of words** now feeds the command, the hint after its name and the suggestions, so they can't disagree.
+- **Tests** for a partial colour, a second word (no rows), other prompts (no rows), rows from other plugins kept, and every suggested word being one the command takes.
+
 ## 0.3.0 (2026-12-02)
 
 - **`/runenir off` turns Runenir off in every open session.**  Each session checks the shared setting every 2 seconds and clears its own Runenir colours once it sees off, with nothing typed there.  In 0.2.1 the other sessions kept their colours until `/runenir off` was typed in each, and switching to one of them brought the colours back everywhere: the app keeps one saved copy of a mod's colours, any session still in Runenir colours saves it again, and a session with no theme shows that copy.
