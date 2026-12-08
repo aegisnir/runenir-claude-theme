@@ -1,12 +1,13 @@
-import type { Hook, Register, ThemeSetArgs } from 'claude-code'
+import type { Hook, PromptAutocompleteSuggestion, Register, ThemeSetArgs } from 'claude-code'
 
-import { buildPreset, DEFAULT_PRESET, PRESET_NAMES, PRESETS } from './presets.js'
+import { buildPreset, COMMAND_WORDS, DEFAULT_PRESET, OFF_WORD, PRESET_NAMES, PRESETS, wordKey } from './presets.js'
 import type { PresetName } from './presets.js'
 
 // Runenir theme for the Claude desktop and mobile apps.
 // Colours and the options live in presets.ts.  This file applies the chosen
 // option, draws the background, and adds the /runenir command to switch.
 
+const COMMAND = 'runenir' //  the slash command's name, without the slash
 const STORE_KEY = 'preset' // $.store keeps the choice across sessions
 const OFF_KEY = 'off' //       true after /runenir off, until a colour is picked
 
@@ -158,8 +159,28 @@ function toPreset(v: unknown): PresetName | undefined {
   if (typeof v !== 'string') {
     return undefined
   }
-  const key = v.toLowerCase().replace(/[\s_-]+/g, '')
+  const key = wordKey(v)
   return isPreset(key) ? key : undefined
+}
+
+// Typeahead rows for the word being typed after /runenir.  Pure, so the tests
+// call it directly too.
+//   text:  the whole prompt box
+//   start: where the word being typed begins
+//   token: the word being typed so far (never empty)
+// Only the first word after the command gets rows: /runenir takes one word,
+// so a second word, or any other prompt, gets none.  Judged from the text
+// before the word, so the rest of the box (after the cursor) doesn't matter.
+const FIRST_WORD = new RegExp(`^/${COMMAND}\\s+$`)
+export function suggest(text: string, start: number, token: string): PromptAutocompleteSuggestion[] {
+  if (!FIRST_WORD.test(text.slice(0, start))) {
+    return []
+  }
+  // Compared the way the command reads a word, so "Rose-Q" offers rosequartz.
+  const typed = wordKey(token)
+  return COMMAND_WORDS
+    .filter(w => w.word.startsWith(typed))
+    .map(w => ({ text: w.word, description: w.description }))
 }
 
 // The scene name carries the option, so the Backdrop hook knows which glow to draw.
@@ -248,9 +269,9 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'runenir',
+      name: COMMAND,
       description: 'Change the Runenir theme colour',
-      argumentHint: [...PRESET_NAMES, 'off'].join(' | '),
+      argumentHint: COMMAND_WORDS.map(w => w.word).join(' | '),
     })
 
     // On: paint the saved colour, even if this session already shows it
@@ -274,6 +295,26 @@ export const register: Register = on => {
   // /runenir           -> lists the options, marks the current one
   // /runenir ruby      -> switches to Ruby in every open session and remembers it
   // /runenir off       -> back to the app's own look in every open session
+  // Typeahead: while a word is typed after /runenir, rows offer the words
+  // that fit, each with a short description.  The app's own rows come first
+  // and stay; these are added beneath them.  The app asks only once a letter
+  // is typed (the word at the cursor is never empty), so nothing shows right
+  // after the space.  Any failure keeps the app's rows as they were: a hint
+  // must never get in the way of typing.
+  on('prompt.autocomplete', async ($, e, next) => {
+    const before = await next(e)
+    try {
+      const mine = suggest(e.text, e.start, e.token)
+      return mine.length > 0 ? { suggestions: [...before.suggestions, ...mine] } : before
+    } catch {
+      return before
+    }
+  })
+
+  // The name is written out here rather than read from COMMAND: `claude
+  // plugin validate` only recognises a hook as answering this mod's own
+  // command when the matcher spells the name, and otherwise lists it as one
+  // that can refuse commands.  Keep it the same as COMMAND.
   on('command.run', { command: 'runenir' }, async ($, e) => {
     const typed = e.args.trim()
     const wanted = toPreset(typed)
@@ -288,7 +329,7 @@ export const register: Register = on => {
 
     // The colour stays remembered for the next /runenir <name>.  Other open
     // sessions clear at their next check.
-    if (typed.toLowerCase() === 'off') {
+    if (wordKey(typed) === OFF_WORD) {
       // Already off here and everywhere: say so.  The store saying off isn't
       // enough: another session may have turned Runenir off while this one
       // still shows it (within the 2 seconds before its check), so clear.

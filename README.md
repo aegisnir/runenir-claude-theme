@@ -32,6 +32,8 @@ In the desktop app: click **+** next to the prompt box, then **Plugins**, **Add 
 | `/runenir ruby` | Switches to Ruby in every open session and remembers it |
 | `/runenir off` | Back to the app's own look in every open session, saved colours included.  `/runenir <name>` turns it back on |
 
+Start typing a word after `/runenir ` and the typeahead lists the colours and `off` that match, each with a short description.
+
 ## What it can and can't change
 
 A Claude theme sets colours and the background.  It can't change corner radius, layout, fonts or icons.  Permission prompts always keep the app's own look.  The terminal and editor extensions don't draw themes.

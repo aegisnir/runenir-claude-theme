@@ -103,24 +103,43 @@ const GLOW = '#3b2f68' //   the corner glow, a little stronger than --runenir-pa
 
 // The options, named after gemstones.  `hue` is the only thing that changes
 // (OKLCH degrees); every option keeps Runenir's own lightness and strength.
+// `hint` is the dim line beside the name in the /runenir typeahead.
 // Amethyst is Runenir exactly.  Onyx is plain grey with a slate accent and glow.
 // Note: Emerald's hue sits next to the success green (Runenir's own warning
 // about emerald accents), so "done" ticks read close to the accent there.
 export const PRESETS = {
-  amethyst: { label: 'Amethyst', hue: null, greys: 1 },
-  sapphire: { label: 'Sapphire', hue: 237.3, greys: 1 },
-  turquoise: { label: 'Turquoise', hue: 182.5, greys: 1 },
-  emerald: { label: 'Emerald', hue: 162.5, greys: 1 },
-  citrine: { label: 'Citrine', hue: 86.0, greys: 1 },
-  sunstone: { label: 'Sunstone', hue: 47.6, greys: 1 },
-  ruby: { label: 'Ruby', hue: 16.4, greys: 1 },
-  rosequartz: { label: 'Rose Quartz', hue: 349.8, greys: 1 },
-  onyx: { label: 'Onyx', hue: null, greys: 0 },
+  amethyst: { label: 'Amethyst', hint: 'Violet', hue: null, greys: 1 },
+  sapphire: { label: 'Sapphire', hint: 'Blue', hue: 237.3, greys: 1 },
+  turquoise: { label: 'Turquoise', hint: 'Teal', hue: 182.5, greys: 1 },
+  emerald: { label: 'Emerald', hint: 'Green', hue: 162.5, greys: 1 },
+  citrine: { label: 'Citrine', hint: 'Yellow', hue: 86.0, greys: 1 },
+  sunstone: { label: 'Sunstone', hint: 'Orange', hue: 47.6, greys: 1 },
+  ruby: { label: 'Ruby', hint: 'Red', hue: 16.4, greys: 1 },
+  rosequartz: { label: 'Rose Quartz', hint: 'Pink', hue: 349.8, greys: 1 },
+  onyx: { label: 'Onyx', hint: 'Grey', hue: null, greys: 0 },
 } as const
 
 export type PresetName = keyof typeof PRESETS
 export const PRESET_NAMES = Object.keys(PRESETS) as PresetName[]
 export const DEFAULT_PRESET: PresetName = 'amethyst'
+
+// Every word /runenir takes, in the order the typeahead offers them: the
+// colours, then off.  The command's parser, its argument hint and the
+// typeahead all read this one list, so a new colour or word shows up in all
+// three at once.  /runenir takes one word, so there is nothing after these.
+export const OFF_WORD = 'off'
+export const COMMAND_WORDS: readonly { word: string; description: string }[] = [
+  ...PRESET_NAMES.map(name => ({
+    word: name,
+    description: name === DEFAULT_PRESET ? `${PRESETS[name].hint} (default)` : PRESETS[name].hint,
+  })),
+  { word: OFF_WORD, description: "App's own look" },
+]
+
+// How a typed word is compared with the list: case, spaces, dashes and
+// underscores don't count, so "Rose Quartz", "rose-quartz" and "rosequartz"
+// all mean rosequartz.
+export const wordKey = (typed: string): string => typed.toLowerCase().replace(/[\s_-]+/g, '')
 
 export function buildPreset(name: PresetName) {
   const p = PRESETS[name]
